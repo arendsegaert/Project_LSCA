@@ -22,6 +22,16 @@ dim(counts)
 # Check data types
 str(metadata)
 
+# Convert categorical variables to factors
+metadata$brain_region <- as.factor(metadata$brain_region)
+metadata$diagnosis <- as.factor(metadata$diagnosis)
+metadata$sex <- as.factor(metadata$sex)
+metadata$ethnicity <- as.factor(metadata$ethnicity)
+metadata$donor_id <- as.factor(metadata$donor_id)
+
+# Check updated data types
+str(metadata)
+
 # Check whether sample names match
 all(metadata$description == colnames(counts))
 
