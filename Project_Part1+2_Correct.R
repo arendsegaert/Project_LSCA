@@ -757,35 +757,6 @@ resultsNames(dds_part2)
 
 # Inspect the fitted DESeq2 object
 dds_part2
-# ==========================================
-# 9. EXTRACTION OF STATISTICAL RESULTS
-# ==========================================
-
-# Extract differential expression results
-res_part2 <- results(
-  dds_part2,
-  name = "diagnosis_BD_vs_CTRL",
-  alpha = 0.05
-)
-
-# Summarize differential expression results
-summary(res_part2)
-
-# Check model convergence
-converged <- mcols(dds_part2)$betaConv
-
-# Number of non-convergent genes
-sum(!converged, na.rm = TRUE)
-
-# Check model convergence for CACNA1C
-converged[match(gene_id, rownames(dds_part2))]
-
-# Extract CACNA1C results
-CACNA1C_results <- res_part2[gene_id, ]
-
-# Display CACNA1C results
-CACNA1C_results
-
 
 # ==========================================
 # 9. EXTRACTION OF STATISTICAL RESULTS
@@ -795,7 +766,8 @@ CACNA1C_results
 res_part2 <- results(
   dds_part2,
   name = "diagnosis_BD_vs_CTRL",
-  alpha = 0.05
+  alpha = 0.05,
+  pAdjustMethod = "BH"
 )
 
 # Summarize differential expression results
@@ -804,16 +776,17 @@ summary(res_part2)
 # Inspect available model metadata
 names(mcols(dds_part2))
 
-# Check convergence of the full model
+# Check convergence of full and reduced models
 full_converged <- mcols(dds_part2)$fullBetaConv
 
-# Check convergence of the reduced model
 reduced_converged <- mcols(dds_part2)$reducedBetaConv
 
-# Verify that both convergence variables are available
+# Verify availability of convergence information
 stopifnot(
   is.logical(full_converged),
-  is.logical(reduced_converged)
+  is.logical(reduced_converged),
+  length(full_converged) == nrow(dds_part2),
+  length(reduced_converged) == nrow(dds_part2)
 )
 
 # Identify genes for which both models converged
@@ -822,13 +795,393 @@ converged <- full_converged & reduced_converged
 # Number of non-convergent genes
 sum(!converged, na.rm = TRUE)
 
-# Check convergence specifically for CACNA1C
-full_converged[match(gene_id, rownames(dds_part2))]
+# Number of genes with unknown convergence status
+sum(is.na(converged))
 
-reduced_converged[match(gene_id, rownames(dds_part2))]
+# Check convergence for CACNA1C
+gene_index <- match(gene_id, rownames(dds_part2))
+
+full_converged[gene_index]
+reduced_converged[gene_index]
+
+stopifnot(isTRUE(converged[gene_index]))
 
 # Extract CACNA1C results
 CACNA1C_results <- res_part2[gene_id, ]
 
 # Display CACNA1C results
 CACNA1C_results
+
+# ==========================================
+# 10. EFFECT SIZE AND CONFIDENCE INTERVAL
+# ==========================================
+
+# Extract log2 fold change
+log2FC <- CACNA1C_results$log2FoldChange
+
+# Extract standard error
+SE <- CACNA1C_results$lfcSE
+
+# Calculate fold change
+fold_change <- 2^log2FC
+
+# Calculate percentage change
+percentage_change <- (fold_change - 1) * 100
+
+# Calculate approximate 95% confidence interval
+lower_CI <- log2FC - 1.96 * SE
+upper_CI <- log2FC + 1.96 * SE
+
+# Convert confidence interval to fold change
+lower_FC <- 2^lower_CI
+upper_FC <- 2^upper_CI
+
+# Convert confidence interval to percentage change
+lower_percentage <- (lower_FC - 1) * 100
+upper_percentage <- (upper_FC - 1) * 100
+
+# Create summary table
+CACNA1C_summary <- data.frame(
+  Gene = "CACNA1C",
+  Ensembl_ID = gene_id,
+  N_CTRL = sum(metadata_part2$diagnosis == "CTRL"),
+  N_BD = sum(metadata_part2$diagnosis == "BD"),
+  BaseMean = CACNA1C_results$baseMean,
+  Log2FoldChange = log2FC,
+  Standard_Error = SE,
+  FoldChange = fold_change,
+  PercentageChange = percentage_change,
+  Lower_CI = lower_CI,
+  Upper_CI = upper_CI,
+  Lower_FC = lower_FC,
+  Upper_FC = upper_FC,
+  Lower_Percentage = lower_percentage,
+  Upper_Percentage = upper_percentage,
+  LRT_statistic = CACNA1C_results$stat,
+  P_value = CACNA1C_results$pvalue,
+  Adjusted_P_value = CACNA1C_results$padj
+)
+
+# Display summary table
+print(CACNA1C_summary)
+
+# ==========================================
+# 11. VISUALIZATION OF RESULTS
+# ==========================================
+
+# Perform variance stabilizing transformation
+vsd_part2 <- varianceStabilizingTransformation(
+  dds_part2,
+  blind = FALSE
+)
+
+# Create dataset for visualization
+CACNA1C_data <- data.frame(
+  Sample = rownames(metadata_part2),
+  Diagnosis = metadata_part2$diagnosis,
+  Age = metadata_part2$age,
+  Brain_pH = metadata_part2$brain_pH,
+  Expression = as.numeric(
+    assay(vsd_part2)[gene_id, ]
+  )
+)
+
+# Inspect visualization dataset
+head(CACNA1C_data)
+
+# Summarize expression per diagnostic group
+tapply(
+  CACNA1C_data$Expression,
+  CACNA1C_data$Diagnosis,
+  summary
+)
+
+# Create boxplot of CACNA1C expression
+CACNA1C_plot <- ggplot(
+  CACNA1C_data,
+  aes(
+    x = Diagnosis,
+    y = Expression,
+    fill = Diagnosis
+  )
+) +
+  geom_boxplot(
+    alpha = 0.7,
+    outlier.shape = NA,
+    width = 0.5
+  ) +
+  geom_jitter(
+    width = 0.12,
+    size = 2,
+    alpha = 0.7
+  ) +
+  scale_fill_manual(
+    values = c(
+      "CTRL" = "grey70",
+      "BD" = "steelblue"
+    )
+  ) +
+  labs(
+    title = "CACNA1C expression in the AnCg",
+    subtitle = paste(
+      "Covariate-adjusted LRT p-value =",
+      round(CACNA1C_results$pvalue, 3)
+    ),
+    x = "Diagnosis",
+    y = "Variance-stabilized expression"
+  ) +
+  theme_classic() +
+  theme(legend.position = "none")
+
+# Display boxplot
+CACNA1C_plot
+
+# Prepare data for the adjusted effect plot
+effect_data <- data.frame(
+  Gene = "CACNA1C",
+  Log2FoldChange = log2FC,
+  Lower_CI = lower_CI,
+  Upper_CI = upper_CI
+)
+
+# Create adjusted effect plot
+effect_plot <- ggplot(
+  effect_data,
+  aes(x = Gene, y = Log2FoldChange)
+) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "grey50"
+  ) +
+  geom_errorbar(
+    aes(
+      ymin = Lower_CI,
+      ymax = Upper_CI
+    ),
+    width = 0.15,
+    linewidth = 0.8
+  ) +
+  geom_point(
+    size = 4,
+    color = "steelblue"
+  ) +
+  coord_flip() +
+  labs(
+    title = "Adjusted CACNA1C expression difference",
+    subtitle = "Adjusted for age and brain pH",
+    x = NULL,
+    y = "Log2 fold change (BD vs CTRL)",
+    caption = "Error bars represent the approximate 95% Wald confidence interval"
+  ) +
+  theme_classic()
+
+# Display adjusted effect plot
+effect_plot
+
+# ==========================================
+# 12. FINAL MODEL QUALITY CONTROL
+# ==========================================
+
+# Extract Cook's distances for CACNA1C
+CACNA1C_cooks <- assay(
+  dds_part2, "cooks"
+)[gene_id, ]
+
+# Calculate Cook's distance threshold
+p <- ncol(design_matrix)
+m <- ncol(dds_part2)
+
+cooks_cutoff <- qf(0.99, p, m - p)
+
+# Display threshold
+cooks_cutoff
+
+# Summarize Cook's distances
+summary(CACNA1C_cooks)
+
+# Create dataset for visualization
+cooks_data <- data.frame(
+  Sample = colnames(dds_part2),
+  Diagnosis = metadata_part2$diagnosis,
+  CooksDistance = as.numeric(CACNA1C_cooks)
+)
+
+# Identify potentially influential samples
+influential_samples <- subset(
+  cooks_data,
+  CooksDistance > cooks_cutoff
+)
+
+# Display potentially influential samples
+influential_samples
+
+# Count potentially influential samples
+nrow(influential_samples)
+
+# Display the five most influential samples
+head(
+  cooks_data[
+    order(cooks_data$CooksDistance, decreasing = TRUE),
+  ],
+  5
+)
+
+# Visualize Cook's distances
+cooks_plot <- ggplot(
+  cooks_data,
+  aes(
+    x = Diagnosis,
+    y = CooksDistance,
+    color = Diagnosis
+  )
+) +
+  geom_jitter(
+    width = 0.15,
+    size = 2.5,
+    alpha = 0.8
+  ) +
+  geom_hline(
+    yintercept = cooks_cutoff,
+    linetype = "dashed",
+    color = "red"
+  ) +
+  scale_color_manual(
+    values = c(
+      "CTRL" = "grey50",
+      "BD" = "steelblue"
+    )
+  ) +
+  labs(
+    title = "Cook's distances for CACNA1C",
+    subtitle = "Assessment of influential observations",
+    x = "Diagnosis",
+    y = "Cook's distance",
+    caption = "Red dashed line indicates the diagnostic threshold"
+  ) +
+  theme_classic() +
+  theme(legend.position = "none")
+
+# Display Cook's distance plot
+cooks_plot
+
+# ==========================================
+# 13. SAVE RESULTS
+# ==========================================
+
+# Create output directory for Part 2
+dir.create(
+  "results/Part2",
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+# ------------------------------------------
+# 13.1. Save statistical results
+# ------------------------------------------
+
+# Save CACNA1C statistical summary
+write.csv(
+  CACNA1C_summary,
+  "results/Part2/CACNA1C_summary.csv",
+  row.names = FALSE
+)
+
+# Save differential expression results for all genes
+write.csv(
+  as.data.frame(res_part2),
+  "results/Part2/DESeq2_results.csv"
+)
+
+# Save selected sample metadata
+write.csv(
+  metadata_part2,
+  "results/Part2/metadata_part2.csv"
+)
+
+# Save variance-stabilized CACNA1C expression
+write.csv(
+  CACNA1C_data,
+  "results/Part2/CACNA1C_VST_expression.csv",
+  row.names = FALSE
+)
+
+# Save Cook's distances
+write.csv(
+  cooks_data,
+  "results/Part2/CACNA1C_Cooks_distance.csv",
+  row.names = FALSE
+)
+
+# ------------------------------------------
+# 13.2. Save R objects
+# ------------------------------------------
+
+# Save fitted DESeq2 object
+saveRDS(
+  dds_part2,
+  "results/Part2/dds_part2.rds"
+)
+
+# Save variance-stabilized object
+saveRDS(
+  vsd_part2,
+  "results/Part2/vsd_part2.rds"
+)
+
+# ------------------------------------------
+# 13.3. Save visualizations
+# ------------------------------------------
+
+# Save CACNA1C expression boxplot
+ggsave(
+  filename = "results/Part2/CACNA1C_boxplot.png",
+  plot = CACNA1C_plot,
+  width = 7,
+  height = 6,
+  dpi = 300,
+  bg = "white"
+)
+
+# Save adjusted effect plot
+ggsave(
+  filename = "results/Part2/CACNA1C_effect_plot.png",
+  plot = effect_plot,
+  width = 8,
+  height = 4,
+  dpi = 300,
+  bg = "white"
+)
+
+# Save Cook's distance plot
+ggsave(
+  filename = "results/Part2/CACNA1C_Cooks_plot.png",
+  plot = cooks_plot,
+  width = 7,
+  height = 6,
+  dpi = 300,
+  bg = "white"
+)
+
+# ------------------------------------------
+# 13.4. Save session information
+# ------------------------------------------
+
+# Save R and package version information
+capture.output(
+  sessionInfo(),
+  file = "results/Part2/session_info.txt"
+)
+
+# ------------------------------------------
+# 13.5. Verify saved files
+# ------------------------------------------
+
+# List all saved Part 2 files
+list.files("results/Part2")
+
+# Count saved files
+length(list.files("results/Part2"))
+
+# Display current working directory
+getwd()
