@@ -1,0 +1,2 @@
+"Comparison","Brain_region","Statistical_test","Total_samples","Schizophrenia_samples","Control_samples","Genes_before_filtering","Genes_after_filtering","Significant_genes","Higher_expression","Lower_expression"
+"Schizophrenia vs Control","AnCg","Likelihood Ratio Test",47,23,24,57905,21437,1066,789,277
