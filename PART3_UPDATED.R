@@ -1,4 +1,4 @@
-```r
+
 # ==========================================
 # PART 3: DIFFERENTIAL GENE EXPRESSION
 # Schizophrenia vs Control - AnCg
@@ -10,10 +10,8 @@
 # ==========================================
 
 library(DESeq2)
-library(edgeR)
 library(ggplot2)
 
-# Set working directory
 setwd("~/Desktop/Project_LSCA")
 
 # Load metadata
@@ -32,7 +30,19 @@ counts <- read.csv(
 # Convert counts to matrix
 counts <- as.matrix(counts)
 
-# Check that counts are integers
+# Check count data
+if (!is.numeric(counts)) {
+  stop("The count matrix must contain numeric values.")
+}
+
+if (anyNA(counts) || any(!is.finite(counts))) {
+  stop("The count matrix contains missing or non-finite values.")
+}
+
+if (any(counts < 0)) {
+  stop("The count matrix contains negative values.")
+}
+
 if (any(counts %% 1 != 0)) {
   stop("The count matrix contains non-integer values.")
 }
@@ -40,8 +50,8 @@ if (any(counts %% 1 != 0)) {
 storage.mode(counts) <- "integer"
 
 # Check dimensions
-dim(metadata)
-dim(counts)
+cat("Metadata dimensions:", dim(metadata), "\n")
+cat("Count matrix dimensions:", dim(counts), "\n")
 
 
 # ==========================================
@@ -56,9 +66,22 @@ metadata$ethnicity <- as.factor(metadata$ethnicity)
 metadata$donor_id <- as.factor(metadata$donor_id)
 
 # Assign sample names as row names
+if (anyNA(metadata$description) ||
+    anyDuplicated(metadata$description)) {
+  stop("Sample descriptions contain missing or duplicate values.")
+}
+
 rownames(metadata) <- metadata$description
 
-# Check sample name matching
+# Check whether metadata and count data contain the same samples
+if (!setequal(rownames(metadata), colnames(counts))) {
+  stop("Sample names in metadata and counts do not match.")
+}
+
+# Align metadata to count matrix
+metadata <- metadata[colnames(counts), , drop = FALSE]
+
+# Confirm sample alignment
 stopifnot(
   identical(rownames(metadata), colnames(counts))
 )
@@ -74,7 +97,7 @@ selected_samples <- metadata$brain_region == "AnCg" &
 
 # Subset metadata
 metadata_sub <- droplevels(
-  metadata[selected_samples, ]
+  metadata[selected_samples, , drop = FALSE]
 )
 
 # Subset raw counts
@@ -84,8 +107,16 @@ counts_sub <- counts[
   drop = FALSE
 ]
 
-# Check number of samples per diagnosis
-table(metadata_sub$diagnosis)
+# Check diagnosis distribution
+print(table(metadata_sub$diagnosis))
+
+# Check sample numbers
+cat("Selected samples:", nrow(metadata_sub), "\n")
+
+# Check that both diagnosis groups are present
+if (length(unique(metadata_sub$diagnosis)) != 2) {
+  stop("Both Schizophrenia and Control samples are required.")
+}
 
 # Check dimensions
 dim(metadata_sub)
@@ -96,33 +127,51 @@ dim(counts_sub)
 # 4. CHECK DONOR INDEPENDENCE
 # ==========================================
 
-# Count unique donors
-length(unique(metadata_sub$donor_id))
+# Check number of unique donors
+number_unique_donors <- length(unique(metadata_sub$donor_id))
 
-# Check whether donors have multiple samples
-anyDuplicated(metadata_sub$donor_id)
+cat("Number of unique donors:", number_unique_donors, "\n")
+
+# Check for multiple samples from the same donor
+if (anyDuplicated(metadata_sub$donor_id)) {
+  stop(
+    "Some donors have multiple samples. ",
+    "The current model does not account for repeated samples."
+  )
+}
 
 # Check number of samples per donor
-table(metadata_sub$donor_id)
+print(table(metadata_sub$donor_id))
 
 
 # ==========================================
 # 5. HANDLE MISSING VALUES
 # ==========================================
 
+# Check that model covariates are numeric
+model_variables <- c("age", "PMI", "brain_pH")
+
+if (!all(vapply(
+  metadata_sub[, model_variables, drop = FALSE],
+  is.numeric,
+  logical(1)
+))) {
+  stop("Age, PMI and brain_pH must be numeric variables.")
+}
+
 # Check missing values in model variables
-colSums(is.na(
-  metadata_sub[, c("age", "PMI", "brain_pH")]
-))
+print(colSums(is.na(
+  metadata_sub[, model_variables, drop = FALSE]
+)))
 
 # Keep samples with complete data
 complete_samples <- complete.cases(
-  metadata_sub[, c("age", "PMI", "brain_pH")]
+  metadata_sub[, model_variables, drop = FALSE]
 )
 
 # Subset metadata
 metadata_model <- droplevels(
-  metadata_sub[complete_samples, ]
+  metadata_sub[complete_samples, , drop = FALSE]
 )
 
 # Subset raw counts
@@ -133,28 +182,30 @@ counts_model_raw <- counts_sub[
 ]
 
 # Check sample numbers
-dim(metadata_model)
-dim(counts_model_raw)
+cat("Samples after removing missing values:",
+    nrow(metadata_model), "\n")
 
 # Check diagnosis distribution
-table(metadata_model$diagnosis)
+print(table(metadata_model$diagnosis))
+
+# Check that both groups still have samples
+if (length(unique(metadata_model$diagnosis)) != 2) {
+  stop("Both diagnosis groups must remain after removing missing values.")
+}
+
+# Check dimensions
+dim(metadata_model)
+dim(counts_model_raw)
 
 
 # ==========================================
 # 6. FILTER LOW-EXPRESSED GENES
-# Based on Part 1
+# Independent of diagnosis groups
 # ==========================================
 
-# Create edgeR object
-dge_part3 <- edgeR::DGEList(
-  counts = counts_model_raw
-)
-
-# Filter low-expressed genes
-keep <- edgeR::filterByExpr(
-  dge_part3,
-  group = metadata_model$diagnosis
-)
+# Filter genes based on total counts across all samples
+# Retain genes with at least 10 total reads
+keep <- rowSums(counts_model_raw) >= 10
 
 # Keep filtered genes
 counts_model <- counts_model_raw[
@@ -163,23 +214,39 @@ counts_model <- counts_model_raw[
   drop = FALSE
 ]
 
-# Check number of genes before and after filtering
-nrow(counts_model_raw)
-nrow(counts_model)
-
-# Calculate number of removed genes
-sum(!keep)
+# Count genes before and after filtering
+genes_before_filtering <- nrow(counts_model_raw)
+genes_after_filtering <- nrow(counts_model)
+genes_removed <- sum(!keep)
 
 # Calculate percentage of removed genes
-round(
-  sum(!keep) / nrow(counts_model_raw) * 100,
+percentage_removed <- round(
+  genes_removed / genes_before_filtering * 100,
   2
 )
+
+cat("Genes before filtering:", genes_before_filtering, "\n")
+cat("Genes after filtering:", genes_after_filtering, "\n")
+cat("Genes removed:", genes_removed, "\n")
+cat("Percentage removed:", percentage_removed, "%\n")
+
+# Check that enough genes remain
+if (genes_after_filtering < 20) {
+  stop("Fewer than 20 genes remain after filtering.")
+}
 
 
 # ==========================================
 # 7. STANDARDIZE COVARIATES
 # ==========================================
+
+# Check that covariates have variation
+if (any(sapply(
+  metadata_model[, model_variables, drop = FALSE],
+  sd
+) == 0)) {
+  stop("At least one covariate has zero variance.")
+}
 
 # Standardize age, PMI and brain pH
 metadata_model$age_scaled <- as.numeric(
@@ -206,7 +273,7 @@ metadata_model$diagnosis <- relevel(
 )
 
 # Check diagnosis levels
-levels(metadata_model$diagnosis)
+print(levels(metadata_model$diagnosis))
 
 # Check sample alignment
 stopifnot(
@@ -233,9 +300,14 @@ design_matrix <- model.matrix(
 )
 
 # Check whether the model matrix has full rank
-stopifnot(
-  qr(design_matrix)$rank == ncol(design_matrix)
-)
+if (qr(design_matrix)$rank != ncol(design_matrix)) {
+  stop("The design matrix is not full rank.")
+}
+
+# Check number of samples relative to model parameters
+if (nrow(design_matrix) <= ncol(design_matrix)) {
+  stop("There are insufficient samples for the specified model.")
+}
 
 
 # ==========================================
@@ -247,6 +319,9 @@ dds <- DESeqDataSetFromMatrix(
   colData = metadata_model,
   design = full_model
 )
+
+# Check DESeq2 object
+dds
 
 
 # ==========================================
@@ -261,20 +336,36 @@ dds_lrt <- DESeq(
 )
 
 # Check coefficient names
-resultsNames(dds_lrt)
+print(resultsNames(dds_lrt))
 
-# Get LRT results; log2FoldChange represents Schizophrenia vs Control
+# Check that the diagnosis coefficient exists
+coefficient_name <- "diagnosis_Schizophrenia_vs_Control"
+
+if (!coefficient_name %in% resultsNames(dds_lrt)) {
+  stop("The expected diagnosis coefficient was not found.")
+}
+
+# Get LRT results
+# LRT p-value tests whether adding diagnosis improves the model
+# log2FoldChange represents Schizophrenia vs Control
+
 res_lrt <- results(
   dds_lrt,
-  name = "diagnosis_Schizophrenia_vs_Control",
+  name = coefficient_name,
   alpha = 0.05,
   pAdjustMethod = "BH"
 )
 
 # Order results by adjusted p-value
 res_ordered <- res_lrt[
-  order(res_lrt$padj),
+  order(res_lrt$padj, na.last = TRUE),
 ]
+
+# Count genes with available LRT p-values
+genes_with_pvalue <- sum(!is.na(res_lrt$pvalue))
+
+cat("Genes included after filtering:", nrow(res_lrt), "\n")
+cat("Genes with available p-values:", genes_with_pvalue, "\n")
 
 
 # ==========================================
@@ -302,12 +393,12 @@ downregulated <- sum(
 )
 
 # Display results
-total_significant
-upregulated
-downregulated
+cat("Total significant genes:", total_significant, "\n")
+cat("Higher expression in Schizophrenia:", upregulated, "\n")
+cat("Lower expression in Schizophrenia:", downregulated, "\n")
 
 # Display top 10 genes
-head(res_ordered, 10)
+print(head(res_ordered, 10))
 
 
 # ==========================================
@@ -316,14 +407,27 @@ head(res_ordered, 10)
 
 dir.create(
   "results",
-  showWarnings = FALSE
+  showWarnings = FALSE,
+  recursive = TRUE
 )
+
+# Convert results to data frame
+res_ordered_df <- as.data.frame(res_ordered)
+
+# Add gene IDs as a separate column
+res_ordered_df$gene <- rownames(res_ordered_df)
+
+# Put gene ID in first column
+res_ordered_df <- res_ordered_df[
+  ,
+  c("gene", setdiff(names(res_ordered_df), "gene"))
+]
 
 # Save differential expression results
 write.csv(
-  as.data.frame(res_ordered),
+  res_ordered_df,
   "results/Part3_LRT_results.csv",
-  row.names = TRUE
+  row.names = FALSE
 )
 
 
@@ -334,11 +438,13 @@ write.csv(
 png(
   "results/Part3_LRT_MA_plot.png",
   width = 1200,
-  height = 900
+  height = 900,
+  res = 150
 )
 
 plotMA(
   res_lrt,
+  alpha = 0.05,
   main = "Schizophrenia vs Control - AnCg (LRT)"
 )
 
@@ -346,13 +452,105 @@ dev.off()
 
 
 # ==========================================
-# 15. CREATE RESULTS SUMMARY
+# 15. CREATE VOLCANO PLOT
+# ==========================================
+
+# Convert results to data frame
+res_df <- as.data.frame(res_lrt)
+
+# Add gene IDs
+res_df$gene <- rownames(res_df)
+
+# Remove genes with missing adjusted p-values
+# or missing log2 fold changes
+res_df <- res_df[
+  !is.na(res_df$padj) &
+    !is.na(res_df$log2FoldChange),
+  ,
+  drop = FALSE
+]
+
+# Avoid infinite values when adjusted p-values equal zero
+res_df$neg_log10_padj <- -log10(
+  pmax(res_df$padj, .Machine$double.xmin)
+)
+
+# Classify genes based on adjusted p-value
+res_df$significance <- ifelse(
+  res_df$padj < 0.05,
+  "Significant",
+  "Not significant"
+)
+
+res_df$significance <- factor(
+  res_df$significance,
+  levels = c("Not significant", "Significant")
+)
+
+# Create volcano plot
+volcano_plot <- ggplot(
+  res_df,
+  aes(
+    x = log2FoldChange,
+    y = neg_log10_padj,
+    color = significance
+  )
+) +
+  geom_point(
+    alpha = 0.65,
+    size = 1.6
+  ) +
+  scale_color_manual(
+    values = c(
+      "Not significant" = "grey70",
+      "Significant" = "red"
+    )
+  ) +
+  geom_hline(
+    yintercept = -log10(0.05),
+    linetype = "dashed",
+    color = "black"
+  ) +
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "black"
+  ) +
+  labs(
+    title = "Schizophrenia vs Control - AnCg",
+    subtitle = "Likelihood Ratio Test",
+    x = "Log2 Fold Change",
+    y = "-Log10 adjusted p-value",
+    color = "Significance"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(face = "bold"),
+    legend.position = "right"
+  )
+
+# Display volcano plot
+print(volcano_plot)
+
+# Save volcano plot
+ggsave(
+  filename = "results/Part3_LRT_volcano_plot.png",
+  plot = volcano_plot,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+
+
+# ==========================================
+# 16. CREATE RESULTS SUMMARY
 # ==========================================
 
 results_summary <- data.frame(
   Comparison = "Schizophrenia vs Control",
   Brain_region = "AnCg",
   Statistical_test = "Likelihood Ratio Test",
+  Model = "age + PMI + brain_pH + diagnosis",
   Total_samples = ncol(counts_model),
   Schizophrenia_samples = sum(
     metadata_model$diagnosis == "Schizophrenia"
@@ -360,8 +558,12 @@ results_summary <- data.frame(
   Control_samples = sum(
     metadata_model$diagnosis == "Control"
   ),
-  Genes_before_filtering = nrow(counts_model_raw),
-  Genes_after_filtering = nrow(counts_model),
+  Unique_donors = number_unique_donors,
+  Genes_before_filtering = genes_before_filtering,
+  Genes_after_filtering = genes_after_filtering,
+  Genes_tested = nrow(counts_model),
+  Genes_with_pvalue = genes_with_pvalue,
+  Filter_criterion = "Total counts >= 10",
   Significant_genes = total_significant,
   Higher_expression = upregulated,
   Lower_expression = downregulated
@@ -379,21 +581,45 @@ write.csv(
 
 
 # ==========================================
-# 16. SAVE DESEQ2 OBJECT
+# 17. SAVE DESEQ2 OBJECT AND RESULTS
 # ==========================================
 
+# Save DESeq2 object
 saveRDS(
   dds_lrt,
   "results/Part3_DESeq2_LRT.rds"
 )
 
+# Save raw LRT results object
+saveRDS(
+  res_lrt,
+  "results/Part3_LRT_results.rds"
+)
+
 
 # ==========================================
-# 17. CHECK SAVED FILES
+# 18. CHECK SAVED FILES
 # ==========================================
 
-file.exists("results/Part3_LRT_results.csv")
-file.exists("results/Part3_LRT_MA_plot.png")
-file.exists("results/Part3_LRT_summary.csv")
-file.exists("results/Part3_DESeq2_LRT.rds")
-```
+files_to_check <- c(
+  "results/Part3_LRT_results.csv",
+  "results/Part3_LRT_results.rds",
+  "results/Part3_LRT_MA_plot.png",
+  "results/Part3_LRT_volcano_plot.png",
+  "results/Part3_LRT_summary.csv",
+  "results/Part3_DESeq2_LRT.rds"
+)
+
+file_status <- data.frame(
+  File = files_to_check,
+  Exists = file.exists(files_to_check)
+)
+
+print(file_status)
+
+# Stop if any output file is missing
+if (!all(file_status$Exists)) {
+  warning("One or more output files were not created.")
+} else {
+  cat("All Part 3 output files were saved successfully.\n")
+}
