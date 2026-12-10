@@ -142,19 +142,11 @@ table(metadata_model$diagnosis)
 
 # ==========================================
 # 6. FILTER LOW-EXPRESSED GENES
-# Based on Part 1
+# Independent of diagnosis groups
 # ==========================================
 
-# Create edgeR object
-dge_part3 <- edgeR::DGEList(
-  counts = counts_model_raw
-)
-
-# Filter low-expressed genes
-keep <- edgeR::filterByExpr(
-  dge_part3,
-  group = metadata_model$diagnosis
-)
+# Filter genes based on total counts across all samples
+keep <- rowSums(counts_model_raw) >= 10
 
 # Keep filtered genes
 counts_model <- counts_model_raw[
