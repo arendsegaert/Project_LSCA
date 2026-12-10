@@ -15,7 +15,10 @@ library(readr)
 
 
 # Load metadata and gene expression counts
-metadata <- read_csv("github/data/GSE80655_metadata.csv")
+#metadata <- read_csv("github/data/GSE80655_metadata.csv")
+metadata <- read_csv(
+  "github/data/GSE80655_metadata.csv"
+) |> as.data.frame()
 
 counts <- read.csv(
   "github/data/GSE80655_counts.csv",
@@ -1190,3 +1193,382 @@ length(list.files("results/Part2"))
 
 # Display current working directory
 getwd()
+
+### PART 2 NIEUW
+# Research question: Does the expression of CACNA1C differ between Bipolar Disorder patients and healthy controls in the anterior cingulate cortex (AnCg),after adjusting for age and brain pH?
+# ==========================================
+
+# ==========================================
+# 1. LOAD REQUIRED PACKAGES
+# ==========================================
+
+library(DESeq2)
+library(ggplot2)
+library(dplyr)
+
+# ==========================================
+# 2. SELECT RELEVANT SAMPLES
+# ==========================================
+
+# Select AnCg samples from Bipolar Disorder
+# and Control groups
+
+metadata_part2 <- subset(
+  metadata,
+  brain_region == "AnCg" &
+    diagnosis %in% c(
+      "Control",
+      "Bipolar Disorder"
+    )
+)
+
+# Remove unused factor levels
+
+metadata_part2 <- droplevels(
+  metadata_part2
+)
+
+# Check sample distribution
+
+table(metadata_part2$diagnosis)
+table(metadata_part2$brain_region)
+
+# ==========================================
+# 3. HANDLE MISSING VALUES
+# ==========================================
+
+# Remove samples with missing values in model variables
+
+metadata_part2 <- metadata_part2[
+  complete.cases(
+    metadata_part2[, c(
+      "diagnosis",
+      "age",
+      "brain_pH"
+    )]
+  ),
+]
+
+metadata_part2 <- droplevels(
+  metadata_part2
+)
+
+# Verify completeness
+
+colSums(is.na(metadata_part2))
+
+# ==========================================
+# 4. PREPARE METADATA
+# ==========================================
+
+# Set Control as reference group
+
+metadata_part2$diagnosis <- factor(
+  metadata_part2$diagnosis,
+  levels = c(
+    "Control",
+    "Bipolar Disorder"
+  )
+)
+
+# Set sample IDs as row names
+
+rownames(metadata_part2) <-
+  metadata_part2$description
+
+# Check variable types
+
+str(metadata_part2)
+
+# Verify age and brain pH are numeric
+
+is.numeric(metadata_part2$age)
+is.numeric(metadata_part2$brain_pH)
+
+# ==========================================
+# 5. EXTRACT CACNA1C EXPRESSION
+# ==========================================
+
+# CACNA1C Ensembl identifier
+
+gene_id <- "ENSG00000151067"
+
+# Verify gene presence
+
+stopifnot(
+  gene_id %in% rownames(vst_counts)
+)
+
+# Extract expression values
+
+cacna1c_expression <- as.numeric(
+  vst_counts[
+    gene_id,
+    metadata_part2$description
+  ]
+)
+
+# ==========================================
+# 6. CREATE ANALYSIS DATASET
+# ==========================================
+
+analysis_df <- data.frame(
+  Sample = metadata_part2$description,
+  Expression = cacna1c_expression,
+  Diagnosis = metadata_part2$diagnosis,
+  Age = metadata_part2$age,
+  Brain_pH = metadata_part2$brain_pH
+)
+
+# Check dataset
+
+head(analysis_df)
+
+# ==========================================
+# 7. EXPLORE COVARIATES
+# ==========================================
+
+# Summary statistics
+
+tapply(
+  analysis_df$Age,
+  analysis_df$Diagnosis,
+  summary
+)
+
+tapply(
+  analysis_df$Brain_pH,
+  analysis_df$Diagnosis,
+  summary
+)
+
+# Correlation between covariates
+
+cor(
+  analysis_df$Age,
+  analysis_df$Brain_pH,
+  method = "spearman"
+)
+
+# ==========================================
+# 8. VISUALIZE COVARIATES
+# ==========================================
+
+# Age by diagnosis
+
+ggplot(
+  analysis_df,
+  aes(
+    x = Diagnosis,
+    y = Age,
+    fill = Diagnosis
+  )
+) +
+  geom_boxplot(
+    alpha = 0.7,
+    outlier.shape = NA
+  ) +
+  geom_jitter(
+    width = 0.12,
+    alpha = 0.7
+  ) +
+  theme_classic() +
+  theme(
+    legend.position = "none"
+  ) +
+  labs(
+    title = "Age distribution by diagnosis",
+    y = "Age (years)"
+  )
+
+# Brain pH by diagnosis
+
+ggplot(
+  analysis_df,
+  aes(
+    x = Diagnosis,
+    y = Brain_pH,
+    fill = Diagnosis
+  )
+) +
+  geom_boxplot(
+    alpha = 0.7,
+    outlier.shape = NA
+  ) +
+  geom_jitter(
+    width = 0.12,
+    alpha = 0.7
+  ) +
+  theme_classic() +
+  theme(
+    legend.position = "none"
+  ) +
+  labs(
+    title = "Brain pH distribution by diagnosis",
+    y = "Brain pH"
+  )
+
+# ==========================================
+# 9. STANDARDIZE CONTINUOUS COVARIATES
+# ==========================================
+
+analysis_df$Age_scaled <-
+  as.numeric(
+    scale(analysis_df$Age)
+  )
+
+analysis_df$Brain_pH_scaled <-
+  as.numeric(
+    scale(analysis_df$Brain_pH)
+  )
+
+# ==========================================
+# 10. FIT MULTIPLE LINEAR REGRESSION
+# ==========================================
+
+model <- lm(
+  Expression ~
+    Diagnosis +
+    Age_scaled +
+    Brain_pH_scaled,
+  data = analysis_df
+)
+
+# Model summary
+
+summary(model)
+
+# 95% confidence intervals
+
+confint(model)
+
+# ==========================================
+# 11. EXTRACT DIAGNOSIS EFFECT
+# ==========================================
+
+diagnosis_result <- data.frame(
+  Estimate =
+    coef(model)[
+      "DiagnosisBipolar Disorder"
+    ],
+  Lower_CI =
+    confint(model)[
+      "DiagnosisBipolar Disorder",
+      1
+    ],
+  Upper_CI =
+    confint(model)[
+      "DiagnosisBipolar Disorder",
+      2
+    ],
+  P_value =
+    summary(model)$coefficients[
+      "DiagnosisBipolar Disorder",
+      4
+    ]
+)
+
+print(diagnosis_result)
+
+# ==========================================
+# 12. MODEL DIAGNOSTICS
+# ==========================================
+
+par(mfrow = c(2, 2))
+
+plot(model)
+
+par(mfrow = c(1, 1))
+
+# ==========================================
+# 13. VISUALIZATION OF CACNA1C EXPRESSION
+# ==========================================
+
+CACNA1C_plot <- ggplot(
+  analysis_df,
+  aes(
+    x = Diagnosis,
+    y = Expression,
+    fill = Diagnosis
+  )
+) +
+  geom_boxplot(
+    alpha = 0.7,
+    outlier.shape = NA
+  ) +
+  geom_jitter(
+    width = 0.12,
+    size = 2,
+    alpha = 0.7
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Control" = "grey70",
+      "Bipolar Disorder" = "steelblue"
+    )
+  ) +
+  labs(
+    title = "CACNA1C expression in AnCg",
+    subtitle = paste(
+      "Linear model p-value =",
+      signif(
+        diagnosis_result$P_value,
+        3
+      )
+    ),
+    x = "Diagnosis",
+    y = "VST-normalized expression"
+  ) +
+  theme_classic() +
+  theme(
+    legend.position = "none"
+  )
+
+CACNA1C_plot
+
+# ==========================================
+# 14. SAVE RESULTS
+# ==========================================
+
+write.csv(
+  diagnosis_result,
+  "github/results/Part2_CACNA1C_results.csv",
+  row.names = FALSE
+)
+
+ggsave(
+  filename =
+    "github/results/Part2_CACNA1C_plot.png",
+  plot = CACNA1C_plot,
+  width = 7,
+  height = 5,
+  dpi = 300
+)
+
+# ==========================================
+# 15. FINAL INTERPRETATION
+# ==========================================
+
+cat(
+  "\nEstimate:",
+  round(
+    diagnosis_result$Estimate,
+    3
+  ),
+  "\n95% CI:",
+  round(
+    diagnosis_result$Lower_CI,
+    3
+  ),
+  "to",
+  round(
+    diagnosis_result$Upper_CI,
+    3
+  ),
+  "\nP-value:",
+  signif(
+    diagnosis_result$P_value,
+    3
+  ),
+  "\n"
+)
