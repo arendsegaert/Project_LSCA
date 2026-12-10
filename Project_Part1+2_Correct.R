@@ -11,12 +11,14 @@
 # Load packages
 library(ggplot2)
 library(DESeq2)
+library(readr)
+
 
 # Load metadata and gene expression counts
-metadata <- read.csv("data/metadata.csv")
+metadata <- read_csv("github/data/GSE80655_metadata.csv")
 
 counts <- read.csv(
-  "data/counts.csv",
+  "github/data/GSE80655_counts.csv",
   row.names = 1,
   check.names = FALSE
 )
@@ -49,6 +51,9 @@ stopifnot(
 # Check missing values
 colSums(is.na(metadata))
 sum(is.na(counts))
+metadata[
+  !complete.cases(metadata),
+]
 
 # Check unique donors
 length(unique(metadata$donor_id))
