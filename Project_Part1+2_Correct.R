@@ -1471,7 +1471,7 @@ diagnosis_result <- data.frame(
 print(diagnosis_result)
 
 # ==========================================
-# 12. MODEL DIAGNOSTICS
+# 12. MODEL DIAGNOSTICS; controle van assumpties van het model
 # ==========================================
 
 par(mfrow = c(2, 2))
