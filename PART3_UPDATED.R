@@ -12,12 +12,9 @@
 library(DESeq2)
 library(ggplot2)
 
-setwd("~/Desktop/Project_LSCA")
-
 # Load metadata
 metadata <- read.csv(
-  "data/metadata.csv",
-  row.names = 1
+  "data/metadata.csv"
 )
 
 # Load raw gene expression counts
@@ -124,42 +121,23 @@ dim(counts_sub)
 
 
 # ==========================================
-# 4. CHECK DONOR INDEPENDENCE
+# 4. HANDLE MISSING VALUES
 # ==========================================
 
-# Check number of unique donors
-number_unique_donors <- length(unique(metadata_sub$donor_id))
-
-cat("Number of unique donors:", number_unique_donors, "\n")
-
-# Check for multiple samples from the same donor
-if (anyDuplicated(metadata_sub$donor_id)) {
-  stop(
-    "Some donors have multiple samples. ",
-    "The current model does not account for repeated samples."
-  )
-}
-
-# Check number of samples per donor
-print(table(metadata_sub$donor_id))
-
-
-# ==========================================
-# 5. HANDLE MISSING VALUES
-# ==========================================
-
-# Check that model covariates are numeric
-model_variables <- c("age", "PMI", "brain_pH")
+# Check that age, PMI and brain_pH are numbers
+numeric_variables <- c("age", "PMI", "brain_pH")
 
 if (!all(vapply(
-  metadata_sub[, model_variables, drop = FALSE],
+  metadata_sub[, numeric_variables, drop = FALSE],
   is.numeric,
   logical(1)
 ))) {
   stop("Age, PMI and brain_pH must be numeric variables.")
 }
 
-# Check missing values in model variables
+# Check missing values in age, PMI, brain_pH and sex
+model_variables <- c("age", "PMI", "brain_pH", "sex")
+
 print(colSums(is.na(
   metadata_sub[, model_variables, drop = FALSE]
 )))
@@ -199,13 +177,49 @@ dim(counts_model_raw)
 
 
 # ==========================================
+# 5. CHECK DONOR INDEPENDENCE
+# ==========================================
+
+# Check for missing donor IDs
+if (any(is.na(metadata_model$donor_id))) {
+  stop("Missing donor IDs found.")
+}
+
+# If duplicate donors exist, keep only the first sample per donor
+if (anyDuplicated(metadata_model$donor_id)) {
+  cat("Duplicate donor IDs found. Keeping one sample per donor.\n")
+  keep_unique_donor <- !duplicated(metadata_model$donor_id)
+  
+  metadata_model <- droplevels(
+    metadata_model[keep_unique_donor, , drop = FALSE]
+  )
+  
+  counts_model_raw <- counts_model_raw[
+    ,
+    rownames(metadata_model),
+    drop = FALSE
+  ]
+} else {
+  cat("No duplicate donor IDs found. Each donor has one sample.\n")
+}
+
+# Count unique donors
+number_unique_donors <- length(unique(metadata_model$donor_id))
+
+# Print summary
+cat("Number of samples:", nrow(metadata_model), "\n")
+cat("Number of unique donors:", number_unique_donors, "\n")
+
+
+# ==========================================
 # 6. FILTER LOW-EXPRESSED GENES
 # Independent of diagnosis groups
 # ==========================================
 
-# Filter genes based on total counts across all samples
-# Retain genes with at least 10 total reads
-keep <- rowSums(counts_model_raw) >= 10
+# Filter low-expressed genes
+# Retain genes with at least 10 counts
+# in at least 10 samples
+keep <- rowSums(counts_model_raw >= 10) >= 10
 
 # Keep filtered genes
 counts_model <- counts_model_raw[
@@ -242,7 +256,7 @@ if (genes_after_filtering < 20) {
 
 # Check that covariates have variation
 if (any(sapply(
-  metadata_model[, model_variables, drop = FALSE],
+  metadata_model[, numeric_variables, drop = FALSE],
   sd
 ) == 0)) {
   stop("At least one covariate has zero variance.")
@@ -286,11 +300,11 @@ stopifnot(
 # ==========================================
 
 # Full model includes diagnosis
-full_model <- ~ age_scaled + PMI_scaled +
+full_model <- ~ sex + age_scaled + PMI_scaled +
   brain_pH_scaled + diagnosis
 
 # Reduced model excludes diagnosis
-reduced_model <- ~ age_scaled + PMI_scaled +
+reduced_model <- ~ sex + age_scaled + PMI_scaled +
   brain_pH_scaled
 
 # Check design matrix
@@ -550,7 +564,7 @@ results_summary <- data.frame(
   Comparison = "Schizophrenia vs Control",
   Brain_region = "AnCg",
   Statistical_test = "Likelihood Ratio Test",
-  Model = "age + PMI + brain_pH + diagnosis",
+  Model = "sex + age + PMI + brain_pH + diagnosis",
   Total_samples = ncol(counts_model),
   Schizophrenia_samples = sum(
     metadata_model$diagnosis == "Schizophrenia"
@@ -563,7 +577,7 @@ results_summary <- data.frame(
   Genes_after_filtering = genes_after_filtering,
   Genes_tested = nrow(counts_model),
   Genes_with_pvalue = genes_with_pvalue,
-  Filter_criterion = "Total counts >= 10",
+  Filter_criterion = "At least 10 counts in at least 10 samples",
   Significant_genes = total_significant,
   Higher_expression = upregulated,
   Lower_expression = downregulated

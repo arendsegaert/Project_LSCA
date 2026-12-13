@@ -1,2 +1,2 @@
 "Comparison","Brain_region","Statistical_test","Model","Total_samples","Schizophrenia_samples","Control_samples","Unique_donors","Genes_before_filtering","Genes_after_filtering","Genes_tested","Genes_with_pvalue","Filter_criterion","Significant_genes","Higher_expression","Lower_expression"
-"Schizophrenia vs Control","AnCg","Likelihood Ratio Test","age + PMI + brain_pH + diagnosis",47,23,24,48,57905,47390,47390,47390,"Total counts >= 10",1164,893,271
+"Schizophrenia vs Control","AnCg","Likelihood Ratio Test","sex + age + PMI + brain_pH + diagnosis",47,23,24,47,57905,23679,23679,23679,"At least 10 counts in at least 10 samples",1132,855,277
