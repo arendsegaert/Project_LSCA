@@ -470,7 +470,6 @@ capture.output(
 
 library(DESeq2)
 library(ggplot2)
-library(dplyr)
 
 # ==========================================
 # 2. SELECT RELEVANT SAMPLES
